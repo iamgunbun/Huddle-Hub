@@ -6,6 +6,7 @@ import ChatDrawer from './ChatDrawer';
 import MobileTopNav from './MobileTopNav';
 import MobileBottomNav from './MobileBottomNav';
 import PremiumModal from './PremiumModal';
+import YahooReconnectBanner from './YahooReconnectBanner';
 import { useLeague } from '../context/LeagueContext';
 
 export default function Layout() {
@@ -69,6 +70,10 @@ export default function Layout() {
             {showPremiumModal && <PremiumModal onClose={() => setShowPremiumModal(false)} />}
             
             <main className="layout-main" style={{ paddingTop: '0', paddingBottom: isMobile ? '130px' : '0', boxSizing: 'border-box', overflowX: 'hidden', width: '100%', minHeight: '100vh' }}>
+                {/* Above the outlet, not inside a page: an expired Yahoo link
+                    empties every page at once, so the prompt has to follow the
+                    user around rather than live on whichever one they opened. */}
+                <div style={{ padding: '0 20px' }}><YahooReconnectBanner /></div>
                 <Outlet />
             </main>
 
