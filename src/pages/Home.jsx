@@ -7,7 +7,8 @@ import { getTeamFromTeamManagers } from '../utils/helperFunctions/universalFunct
 import styles from './Home.module.css';
 import { resolveImageSrc, onImageError } from '../utils/imageFallback';
 import ProjectionsPanel from '../components/Projections/ProjectionsPanel';
-import { fetchESPNTransactions } from '../utils/espnService';
+import { fetchDuesTransactions } from '../utils/duesTransactions';
+import { countMovesByRoster, listMovesForRoster, teamBalance } from '../utils/leagueDues';
 
 export default function Home() {
     const navigate = useNavigate();
@@ -189,57 +190,29 @@ export default function Home() {
                     setLeagueTenure(tenureText);
 
                     if (activeRosterId) {
-                        let allTxns = [];
-                        for (let i = 0; i <= 18; i++) {
-                            const res = await fetch(`https://api.sleeper.app/v1/league/${targetId}/transactions/${i}`);
-                            if (res.ok) {
-                                const data = await res.json();
-                                allTxns = [...allTxns, ...data];
-                            }
-                        }
-                        
-                        const completedTxns = allTxns.filter(t => t.status === 'complete');
-                        const isExcludeDefsEnabled = dbLeagueMeta?.exclude_defenses_from_fees ?? false;
+                        // Counted by the same rules the commissioner's dues
+                        // screen uses, from the same function -- two copies of
+                        // "what counts as a chargeable move" is how a league
+                        // ends up with two different numbers for one manager.
+                        const feed = await fetchDuesTransactions(targetId, { playersById: playersMap });
+                        const myMoves = countMovesByRoster({
+                            transactions: feed.transactions,
+                            isDefense: feed.isDefense,
+                            excludeDefenses: dbLeagueMeta?.exclude_defenses_from_fees ?? false,
+                        })[String(activeRosterId)] || 0;
 
-                        let calculatedAddsCount = 0;
-                        const rIdInt = parseInt(activeRosterId);
-
-                        completedTxns.forEach(txn => {
-                            if (txn.type === 'trade') {
-                                if (txn.roster_ids && txn.roster_ids.includes(rIdInt)) {
-                                    calculatedAddsCount++;
-                                }
-                            } else if (txn.type === 'waiver' || txn.type === 'free_agent') {
-                                if (txn.adds) {
-                                    Object.entries(txn.adds).forEach(([pId, rId]) => {
-                                        if (rId.toString() === activeRosterId.toString()) {
-                                            const isDef = playersMap[pId]?.pos === 'DEF';
-                                            if (!isExcludeDefsEnabled || !isDef) {
-                                                calculatedAddsCount++;
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                        });
-
-                        setMyTxnCount(calculatedAddsCount);
+                        setMyTxnCount(myMoves);
 
                         const isDuesSetUp = dbLeagueMeta?.dues_amount !== null && dbLeagueMeta?.dues_amount !== undefined && dbLeagueMeta?.dues_amount !== '';
                         setDuesConfigured(isDuesSetUp);
 
-                        if (isDuesSetUp) {
-                            const baseDues = Number(dbLeagueMeta.dues_amount) || 0;
-                            const txnFeeCost = dbLeagueMeta.enable_txn_fees ? (calculatedAddsCount * (dbLeagueMeta.txn_fee_amount ?? 1)) : 0;
-                            const totalGrossOwed = baseDues + txnFeeCost;
-                            
-                            const ledger = dbLeagueMeta.financial_ledger || {};
-                            const collectedAmount = ledger[activeRosterId] || 0;
-                            
-                            setMyBalanceOwed(totalGrossOwed - collectedAmount);
-                        } else {
-                            setMyBalanceOwed(0);
-                        }
+                        setMyBalanceOwed(isDuesSetUp ? teamBalance({
+                            baseDues: dbLeagueMeta.dues_amount,
+                            moves: myMoves,
+                            txnFeeAmount: dbLeagueMeta.txn_fee_amount,
+                            enableTxnFees: dbLeagueMeta.enable_txn_fees,
+                            paid: (dbLeagueMeta.financial_ledger || {})[activeRosterId],
+                        }).balance : 0);
                     }
                                      
                     const prevLeagueId = currentLeagueData?.status === "complete" ? currentLeagueData.league_id : currentLeagueData?.previous_league_id;
@@ -361,49 +334,31 @@ export default function Home() {
                     const isExcludeDefsEnabled = dbLeagueMeta?.exclude_defenses_from_fees ?? false;
                     let addsCount = 0;
                     if (myRosterId) {
-                        const { transactions: espnTxns, playerMeta } = await fetchESPNTransactions(targetId)
-                            .catch(() => ({ transactions: [], playerMeta: {} }));
+                        // Same counting rules as the commissioner's dues
+                        // screen, from the same function: draft picks and
+                        // lineup/IR moves are not chargeable moves, and a
+                        // defense is skipped when the league says so.
+                        const feed = await fetchDuesTransactions(targetId);
+                        addsCount = countMovesByRoster({
+                            transactions: feed.transactions,
+                            isDefense: feed.isDefense,
+                            excludeDefenses: isExcludeDefsEnabled,
+                        })[myRosterId] || 0;
 
-                        // Draft picks and lineup/IR moves are not "moves" in the
-                        // sense this counts -- every drafted player is an ADD to
-                        // a team, so including them made two waiver claims read
-                        // as five.
-                        const countedMoves = [];
-                        (espnTxns || [])
-                            .filter(txn => txn.type === 'trade' || txn.type === 'waiver' || txn.type === 'free_agent')
-                            .forEach(txn => {
-                                if (txn.type === 'trade') {
-                                    if ((txn.roster_ids || []).some(rid => String(rid) === myRosterId)) {
-                                        addsCount++;
-                                        countedMoves.push({ type: 'trade', week: txn.leg });
-                                    }
-                                    return;
-                                }
-                                Object.entries(txn.adds || {}).forEach(([pId, rId]) => {
-                                    if (String(rId) !== myRosterId) return;
-                                    // A defense is ESPN's negative-id pseudo-player,
-                                    // which its own roster metadata also marks DEF.
-                                    const isDef = playerMeta?.[pId]?.pos === 'DEF' || Number(pId) < 0;
-                                    if (isExcludeDefsEnabled && isDef) return;
-                                    addsCount++;
-                                    countedMoves.push({
-                                        type: txn.type,
-                                        week: txn.leg,
-                                        player: playerMeta?.[pId] ? `${playerMeta[pId].fn} ${playerMeta[pId].ln}` : pId,
-                                        isDef,
-                                    });
-                                });
-                            });
-
-                        // Says which moves the count is made of, so a wrong
-                        // total can be checked against the actual moves rather
-                        // than argued about.
+                        // Says what the count is made of, so a wrong total can
+                        // be checked against the actual moves rather than
+                        // argued about.
                         console.info('[ESPN] transaction count ' + JSON.stringify({
                             league: targetId,
                             rosterId: myRosterId,
                             excludeDefenses: isExcludeDefsEnabled,
-                            counted: countedMoves,
-                            typesSeen: [...new Set((espnTxns || []).map(t => t.type))],
+                            counted: listMovesForRoster({
+                                transactions: feed.transactions,
+                                rosterId: myRosterId,
+                                isDefense: feed.isDefense,
+                                excludeDefenses: isExcludeDefsEnabled,
+                            }),
+                            typesSeen: [...new Set((feed.transactions || []).map(t => t.type))],
                         }));
                     }
                     setMyTxnCount(addsCount);
@@ -411,17 +366,15 @@ export default function Home() {
                     const isDuesSetUp = dbLeagueMeta?.dues_amount !== null && dbLeagueMeta?.dues_amount !== undefined && dbLeagueMeta?.dues_amount !== '';
                     setDuesConfigured(isDuesSetUp);
 
-                    if (isDuesSetUp) {
-                        const baseDues = Number(dbLeagueMeta.dues_amount) || 0;
-                        const txnFeeCost = dbLeagueMeta.enable_txn_fees ? (addsCount * (dbLeagueMeta.txn_fee_amount ?? 1)) : 0;
-                        // The ledger is keyed by roster id -- that's what the
-                        // dues manager writes.
-                        const ledger = dbLeagueMeta.financial_ledger || {};
-                        const collectedAmount = myRosterId ? Number(ledger[myRosterId]) || 0 : 0;
-                        setMyBalanceOwed(baseDues + txnFeeCost - collectedAmount);
-                    } else {
-                        setMyBalanceOwed(0);
-                    }
+                    // The ledger is keyed by roster id -- that's what the dues
+                    // manager writes.
+                    setMyBalanceOwed(isDuesSetUp ? teamBalance({
+                        baseDues: dbLeagueMeta.dues_amount,
+                        moves: addsCount,
+                        txnFeeAmount: dbLeagueMeta.txn_fee_amount,
+                        enableTxnFees: dbLeagueMeta.enable_txn_fees,
+                        paid: myRosterId ? (dbLeagueMeta.financial_ledger || {})[myRosterId] : 0,
+                    }).balance : 0);
 
                     const latestEspnPodium = [...(podiums || [])].sort((a, b) => b.year - a.year)[0];
                     setRecentChamp(latestEspnPodium?.champion !== undefined
