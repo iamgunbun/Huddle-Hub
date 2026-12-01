@@ -1,0 +1,72 @@
+.banner {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 0 auto 18px;
+    max-width: 1000px;
+    padding: 14px 18px;
+    border-radius: 10px;
+    background: rgba(238, 191, 28, 0.08);
+    border: 1px solid rgba(238, 191, 28, 0.35);
+    border-left: 4px solid #eebf1c;
+    box-sizing: border-box;
+}
+
+.icon {
+    color: #eebf1c;
+    font-size: 22px;
+    flex-shrink: 0;
+}
+
+.copy {
+    flex: 1;
+    min-width: 0;
+    color: #cbd5e1;
+    font-size: 0.88em;
+    line-height: 1.55;
+}
+
+.copy strong {
+    color: #f8fafc;
+    font-weight: 800;
+    display: block;
+    margin-bottom: 2px;
+}
+
+.action {
+    flex-shrink: 0;
+    padding: 10px 18px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 900;
+    font-size: 0.78em;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #1a1407;
+    background: linear-gradient(180deg, #ffe27a, #eebf1c);
+}
+
+.action:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+/* The sidebar is gone below 1100px and the content column goes full width,
+   so the banner stacks rather than squeezing the button off the edge. */
+@media (max-width: 700px) {
+    .banner {
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 14px;
+    }
+
+    .copy {
+        flex-basis: calc(100% - 36px);
+    }
+
+    .action {
+        width: 100%;
+    }
+}

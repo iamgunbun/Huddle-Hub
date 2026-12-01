@@ -1,5 +1,6 @@
 import { supabase } from '../supabaseClient';
 import { runWithConcurrency } from './concurrency';
+import { noteYahooResponse } from './yahooAuthState';
 import { buildYahooScoringSettings } from './yahooScoring';
 import {
     parseYahooStandings,
@@ -79,6 +80,7 @@ const yahooProxyRequest = async (userId, endpointForKey, key, label) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId, endpoint: endpointForKey(key) })
         });
+        noteYahooResponse(res.status);
         if (!res.ok) {
             const bodyText = await res.text().catch(() => '');
             console.error(`Yahoo proxy [${label}] failed for key "${key}" (HTTP ${res.status}): ${bodyText}`);
@@ -409,6 +411,7 @@ export const fetchAndNormalizeYahooRosters = async (leagueId, passedUserId = nul
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ userId, endpoint: `team/${tKey}/roster` })
             }).then(async (res) => {
+                noteYahooResponse(res.status);
                 if (res.ok) return res.json();
                 const bodyText = await res.text().catch(() => '');
                 console.error(`Yahoo proxy [team roster] failed for team "${tKey}" (HTTP ${res.status}): ${bodyText}`);

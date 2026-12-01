@@ -30,6 +30,19 @@
 .currencySymbol { color: #94a3b8; font-weight: 700; }
 .ledgerInput { background: transparent; border: none; color: #00ceb8; font-weight: 800; font-size: 1em; width: 100%; padding: 10px 5px; outline: none; text-align: right; }
 
+/* The dues row carries three figures now -- what they owe, what they've paid,
+   and what's left -- so the team block stacks its own breakdown line. */
+.ledgerTeamText { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ledgerBreakdown { color: #64748b; font-size: 0.78em; font-weight: 600; letter-spacing: 0.3px; }
+.ledgerAmounts { display: flex; align-items: flex-end; gap: 18px; flex-shrink: 0; }
+.ledgerFigure { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
+.ledgerFigureLabel { color: #64748b; font-size: 0.68em; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; }
+.ledgerOwed { color: #f8fafc; font-weight: 800; font-size: 1em; padding: 10px 0; }
+.balanceDue { color: #eebf1c; font-weight: 800; font-size: 1em; padding: 10px 0; }
+.balanceClear { color: #4ade80; font-weight: 800; font-size: 0.9em; padding: 10px 0; }
+.ledgerTotals { background: #0b0e14; border-color: rgba(238, 191, 28, 0.25); }
+.ledgerTotals .ledgerTeam { color: #eebf1c; text-transform: uppercase; letter-spacing: 1px; font-size: 0.85em; font-weight: 800; }
+
 .logoutBtn, .saveBtn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 24px; border-radius: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; cursor: pointer; transition: all 0.2s ease; margin-top: 10px; width: 100%; max-width: 250px; font-family: inherit; }
 
 .logoutBtn { background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); }
@@ -53,6 +66,11 @@
     .ledgerRow { flex-direction: column; align-items: flex-start; gap: 15px; padding: 15px; }
     .ledgerInputWrapper { width: 100%; }
     .ledgerInput { text-align: left; }
+    /* Three figures do not fit side by side on a phone: they spread across
+       the full width instead, each still under its own label. */
+    .ledgerAmounts { width: 100%; justify-content: space-between; gap: 10px; }
+    .ledgerFigure { align-items: flex-start; flex: 1; min-width: 0; }
+    .ledgerFigure:last-child { align-items: flex-end; }
     
     .logoutBtn, .saveBtn { max-width: 100%; }
     .container { padding-bottom: 120px; }
