@@ -180,6 +180,9 @@ export default function AdminFees() {
                             />
                             Enable Transaction Fees
                         </label>
+                        <p className={styles.helperText} style={{ margin: '8px 0 0 0' }}>
+                            Moves are counted either way below &mdash; this only decides whether they cost anything.
+                        </p>
                     </div>
 
                     {enableTxnFees && (
@@ -225,11 +228,17 @@ export default function AdminFees() {
                                 <img src={r.avatar} alt="Team" className={styles.ledgerAvatar} />
                                 <div className={styles.ledgerTeamText}>
                                     <span>{r.teamName}</span>
+                                    {/* The move count shows whether or not the
+                                        league charges for moves. Hiding it
+                                        behind the fee toggle was the whole
+                                        complaint: a commissioner who has not
+                                        turned fees on still wants to see who
+                                        has been churning the waiver wire. */}
                                     <span className={styles.ledgerBreakdown}>
                                         {money(r.dues)} dues
-                                        {enableTxnFees && (
-                                            <> + {r.moves} move{r.moves === 1 ? '' : 's'} &times; {money(r.feePerMove)} = {money(r.txnCharges)}</>
-                                        )}
+                                        {enableTxnFees
+                                            ? <> + {r.moves} move{r.moves === 1 ? '' : 's'} &times; {money(r.feePerMove)} = {money(r.txnCharges)}</>
+                                            : <> &middot; {r.moves} move{r.moves === 1 ? '' : 's'} (not charged)</>}
                                     </span>
                                 </div>
                             </div>
@@ -269,11 +278,10 @@ export default function AdminFees() {
                             <div className={styles.ledgerTeam}>
                                 <div className={styles.ledgerTeamText}>
                                     <span>League total</span>
-                                    {enableTxnFees && (
-                                        <span className={styles.ledgerBreakdown}>
-                                            {totals.moves} move{totals.moves === 1 ? '' : 's'} charged
-                                        </span>
-                                    )}
+                                    <span className={styles.ledgerBreakdown}>
+                                        {totals.moves} move{totals.moves === 1 ? '' : 's'}
+                                        {enableTxnFees ? ' charged' : ' (not charged)'}
+                                    </span>
                                 </div>
                             </div>
                             <div className={styles.ledgerAmounts}>
