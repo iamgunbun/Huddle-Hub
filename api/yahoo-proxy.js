@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { verifiedUser, rejectUnauthenticated } from '../src/utils/requestAuth.js';
 
 const supabase = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
@@ -199,11 +200,17 @@ export default async function handler(req, res) {
             try { body = JSON.parse(body.toString()); } catch (e) {}
         }
 
-        const userId = body?.userId;
-        const endpoint = body?.endpoint;
+        // Whose Yahoo account to act as comes from the verified session, never
+        // the request: this used to read `userId` from the body, so anyone who
+        // knew a user id could read that person's Yahoo leagues through here.
+        // A body userId from an older client is ignored, not trusted.
+        const caller = await verifiedUser(supabase, req);
+        if (!caller) return rejectUnauthenticated(res);
+        const userId = caller.id;
 
-        if (!userId || !endpoint) {
-            return res.status(400).json({ error: 'Missing userId or endpoint.', bodyReceived: req.body });
+        const endpoint = body?.endpoint;
+        if (!endpoint) {
+            return res.status(400).json({ error: 'Missing endpoint.' });
         }
 
         const tokenResult = await resolveAccessToken(userId, liveDeps);

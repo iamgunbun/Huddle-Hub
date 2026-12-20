@@ -4,6 +4,7 @@ import { supabase } from '../supabaseClient';
 import { useLeague } from '../context/LeagueContext';
 import BackButton from '../components/BackButton';
 import styles from './Settings.module.css';
+import { postAsUser } from '../utils/authFetch';
 
 export default function UserSettings() {
     const navigate = useNavigate();
@@ -93,11 +94,7 @@ export default function UserSettings() {
             // over there never drift apart. Fire-and-forget: Supabase above is
             // the source of truth the rest of the app reads, so a failure here
             // shouldn't roll back or block the toggle the user just clicked.
-            fetch('/api/resend', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'update', email: userEmail, unsubscribed: !nextState })
-            }).catch((err) => console.error("Newsletter sync error:", err));
+            postAsUser('/api/resend', { action: 'update', unsubscribed: !nextState }).catch((err) => console.error("Newsletter sync error:", err));
         } catch (err) {
             console.error("Error updating preferences:", err);
             alert("Failed to update notification preference.");

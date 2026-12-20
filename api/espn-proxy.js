@@ -1,5 +1,6 @@
 // api/espn-proxy.js
 import { createClient } from '@supabase/supabase-js';
+import { verifiedUser, rejectUnauthenticated } from '../src/utils/requestAuth.js';
 
 const supabase = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 
@@ -10,7 +11,17 @@ export default async function handler(req, res) {
     }
 
     try {
-        const { leagueId, year, espnS2, swid, userId, views, scoringPeriodId } = req.body;
+        // Whose saved ESPN cookies to use comes from the verified session,
+        // never the request. This used to read `userId` from the body and
+        // attach that person's cookies, which let anyone who knew a user id
+        // read their private ESPN leagues. Every caller is signed in -- even
+        // the Add League preview, which brings its own cookies -- so an
+        // anonymous request is refused rather than run as an open ESPN relay.
+        const caller = await verifiedUser(supabase, req);
+        if (!caller) return rejectUnauthenticated(res);
+        const userId = caller.id;
+
+        const { leagueId, year, espnS2, swid, views, scoringPeriodId } = req.body || {};
 
         // Both go straight into the request URL below, so they're validated as
         // plain numbers rather than trusted as-is.

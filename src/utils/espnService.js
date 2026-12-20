@@ -1,5 +1,7 @@
 // src/utils/espnService.js
 import { supabase } from '../supabaseClient';
+import { authHeaders } from './authFetch';
+import { nflSeasonForDate } from './seasonRollover';
 import { fromEspnLeagueId, parseEspnLeagueId, toEspnSeasonLeagueId } from './platformIds';
 import {
     parseEspnLeagueRosters,
@@ -56,24 +58,48 @@ const getUserId = async (explicitUserId) => {
 // ("espn:123:2024" -- see platformIds.js), or the current year. A caller
 // walking a league's history never has to pass `year` itself -- it's carried
 // by the id its own previous_league_id chain produces.
+// Leagues whose current season turned out to be the year before the date's
+// (renewed late, or not yet) -- remembered so each later call asks once.
+const espnSeasonFallback = new Map();
+
+const postEspnProxy = async (body) => fetch('/api/espn-proxy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+    body: JSON.stringify(body),
+});
+
 const espnProxyRequest = async (leagueId, { views, scoringPeriodId, year } = {}, userId = null, explicitCookies = {}) => {
     const { leagueId: cleanId, year: idYear } = parseEspnLeagueId(leagueId);
     if (!cleanId) return null;
     const resolvedUserId = await getUserId(userId);
 
-    const response = await fetch('/api/espn-proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            leagueId: cleanId,
-            year: year || idYear || new Date().getFullYear(),
-            views,
-            scoringPeriodId,
-            espnS2: explicitCookies?.espn_s2,
-            swid: explicitCookies?.swid,
-            userId: resolvedUserId,
-        }),
+    // With no season named, ask for the NFL season by date -- not the
+    // calendar year, which flips on January 1st in the middle of the
+    // playoffs. From March that is the new year, which a league only has
+    // once it's been renewed; until then ESPN says it doesn't exist and the
+    // previous season is the current one.
+    const explicitYear = year || idYear;
+    const defaultYear = nflSeasonForDate();
+    const firstYear = explicitYear || espnSeasonFallback.get(cleanId) || defaultYear;
+
+    const bodyFor = (seasonYear) => ({
+        leagueId: cleanId,
+        year: seasonYear,
+        views,
+        scoringPeriodId,
+        espnS2: explicitCookies?.espn_s2,
+        swid: explicitCookies?.swid,
+        userId: resolvedUserId,
     });
+
+    let response = await postEspnProxy(bodyFor(firstYear));
+    if (!explicitYear && firstYear === defaultYear && (response.status === 404 || response.status === 401)) {
+        const retry = await postEspnProxy(bodyFor(defaultYear - 1));
+        if (retry.ok) {
+            espnSeasonFallback.set(cleanId, defaultYear - 1);
+            response = retry;
+        }
+    }
 
     if (response.status === 401) {
         throw new Error("Private ESPN League: Please provide valid espn_s2 and SWID cookies.");
@@ -131,7 +157,7 @@ export const fetchAndNormalizeESPNLeague = async (leagueId, cookies = {}, userId
             ? false
             : String(data.settings.draftSettings?.type || '').toUpperCase() === 'AUCTION';
 
-        const seasonId = parseInt(data.seasonId) || new Date().getFullYear();
+        const seasonId = parseInt(data.seasonId) || nflSeasonForDate();
 
         const priorYear = findPriorEspnSeason(data.status?.previousSeasons, seasonId);
         const previousLeagueId = priorYear !== null ? toEspnSeasonLeagueId(cleanId, priorYear) : null;

@@ -10,6 +10,20 @@
 // `action` field in the JSON body instead of separate endpoint URLs.
 
 import { GoogleGenerativeAI, HarmCategory, HarmBlockThreshold, SchemaType } from "@google/generative-ai";
+import { createClient } from '@supabase/supabase-js';
+import { verifiedUser, rejectUnauthenticated } from '../src/utils/requestAuth.js';
+
+// Made on first request rather than at import: vite.config.js imports this
+// file for the dev server, and a build has no server env to build it from.
+let supabase = null;
+const authClient = () => {
+    if (!supabase) supabase = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    return supabase;
+};
+
+// Generous: the trade and draft prompts carry whole rosters. This only stops
+// someone pasting a novel through Huddle's Gemini key.
+const MAX_PROMPT_CHARS = 120_000;
 
 const SAFETY_SETTINGS = [
     { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_NONE },
@@ -100,6 +114,11 @@ export default async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).end();
     if (!process.env.GEMINI_API_KEY) return res.status(500).json({ error: "Missing Gemini API Key." });
 
+    // Signed-in users only. This was open to anyone, with a prompt of the
+    // caller's choosing -- a free Gemini relay billed to Huddle.
+    const caller = await verifiedUser(authClient(), req);
+    if (!caller) return rejectUnauthenticated(res);
+
     const body = req.body || {};
     const schema = RESPONSE_SCHEMAS[body.action];
     if (!schema) return res.status(400).json({ error: 'Unknown or missing action' });
@@ -110,6 +129,9 @@ export default async function handler(req, res) {
     } else {
         prompt = body.prompt;
         if (!prompt) return res.status(400).json({ error: 'System Prompt is required' });
+    }
+    if (typeof prompt !== 'string' || prompt.length > MAX_PROMPT_CHARS) {
+        return res.status(413).json({ error: 'That request is too large to grade.' });
     }
 
     try {

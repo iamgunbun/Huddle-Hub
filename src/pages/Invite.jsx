@@ -14,6 +14,7 @@ import {
     claimTeam,
 } from '../utils/leagueJoin';
 import TeamPicker from '../components/TeamPicker';
+import { startYahooConnect } from '../utils/authFetch';
 import styles from './Invite.module.css';
 
 const PLATFORM_LABEL = { sleeper: 'Sleeper', yahoo: 'Yahoo', espn: 'ESPN' };
@@ -130,11 +131,16 @@ export default function Invite() {
         navigate('/login');
     };
 
-    const connectYahoo = () => {
+    const connectYahoo = async () => {
         // Yahoo always returns to Add League; this tells Add League to send
         // them straight back to this invite instead of leaving them there.
         rememberYahooReturn(`/invite/${league_id}`);
-        window.location.href = `/api/yahoo-auth?userId=${currentUser.id}`;
+        setFormError(null);
+        try {
+            await startYahooConnect();
+        } catch (err) {
+            setFormError(err.message);
+        }
     };
 
     // Every platform ends here: one membership row naming the team.

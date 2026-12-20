@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { takeYahooReturn, fetchStoredEspnSwid } from '../utils/leagueJoin';
+import { startYahooConnect, postAsUser } from '../utils/authFetch';
+import { nflSeasonForDate } from '../utils/seasonRollover';
 import { supabase } from '../supabaseClient';
 import { useLeague } from '../context/LeagueContext';
 import { fetchAndNormalizeESPNLeague } from '../utils/espnService';
@@ -39,7 +41,9 @@ export default function AddLeague() {
     const [errorMsg, setErrorMsg] = useState(null);
     const [foundLeagues, setFoundLeagues] = useState([]);
 
-    const currentYear = new Date().getFullYear();
+    // The NFL season, not the calendar year: on January 1st the calendar
+    // flips mid-playoffs and a search for "2027" would find nobody's league.
+    const currentYear = nflSeasonForDate();
 
     useEffect(() => {
         if (searchParams.get('linked') === 'yahoo') {
@@ -77,11 +81,17 @@ export default function AddLeague() {
             const userData = await userRes.json();
             if (!userData || !userData.user_id) throw new Error("Invalid Sleeper username.");
 
-            const leaguesRes = await fetch(`https://api.sleeper.app/v1/user/${userData.user_id}/leagues/nfl/${currentYear}`);
-            if (!leaguesRes.ok) throw new Error("Could not fetch Sleeper leagues.");
-            const leaguesData = await leaguesRes.json();
+            const leaguesFor = async (season) => {
+                const res = await fetch(`https://api.sleeper.app/v1/user/${userData.user_id}/leagues/nfl/${season}`);
+                if (!res.ok) throw new Error("Could not fetch Sleeper leagues.");
+                return (await res.json()) || [];
+            };
+            // In the offseason the new season only has leagues that have
+            // already renewed; until theirs has, last season's is current.
+            let leaguesData = await leaguesFor(currentYear);
+            if (!leaguesData.length) leaguesData = await leaguesFor(currentYear - 1);
 
-            if (!leaguesData || leaguesData.length === 0) {
+            if (!leaguesData.length) {
                 throw new Error(`No active leagues found for ${currentYear}.`);
             }
 
@@ -208,10 +218,11 @@ export default function AddLeague() {
             // (Yahoo's "teams" collection returns only teams owned by the current
             // login) so each league can be tagged with the user's real team name --
             // without this, "connect" has no way to know which roster is theirs.
+            const proxyHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` };
             const [leaguesRes, teamsRes] = await Promise.all([
                 fetch('/api/yahoo-proxy', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: proxyHeaders,
                     body: JSON.stringify({
                         userId: session.user.id,
                         endpoint: 'users;use_login=1/games;game_keys=nfl/leagues'
@@ -219,7 +230,7 @@ export default function AddLeague() {
                 }),
                 fetch('/api/yahoo-proxy', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: proxyHeaders,
                     body: JSON.stringify({
                         userId: session.user.id,
                         endpoint: 'users;use_login=1/games;game_keys=nfl/teams'
@@ -292,10 +303,7 @@ export default function AddLeague() {
     const initiateYahooOAuth = async () => {
         setLoading(true);
         try {
-            const { data: { session }, error } = await supabase.auth.getSession();
-            if (error || !session?.user) throw new Error("You must be logged in to connect a Yahoo league.");
-            
-            window.location.href = `/api/yahoo-auth?userId=${session.user.id}`;
+            await startYahooConnect();
         } catch (err) {
             setErrorMsg(err.message);
             setLoading(false);
@@ -478,11 +486,7 @@ export default function AddLeague() {
             // and-forget so a slow or misconfigured mail provider never holds
             // up finishing the connection.
             if (session.user.email) {
-                fetch('/api/resend', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ action: 'welcome', email: session.user.email, leagueName: league.name })
-                }).catch((err) => console.error("Welcome email error:", err));
+                postAsUser('/api/resend', { action: 'welcome', leagueName: league.name }).catch((err) => console.error("Welcome email error:", err));
             }
 
             // A private league's cookies were only ever used for this one

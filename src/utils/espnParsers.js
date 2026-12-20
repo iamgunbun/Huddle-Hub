@@ -7,6 +7,7 @@
 // have reverse-engineered. Every reader below is defensive (Array.isArray guards,
 // optional chaining, numeric fallbacks) so an unexpected shape degrades to an
 // empty/null result instead of throwing.
+import { nflSeasonForDate } from './seasonRollover.js';
 
 // ESPN identifies NFL teams by a small numeric id, not an abbreviation. This
 // table is the same one used by every third-party ESPN Fantasy client.
@@ -148,13 +149,14 @@ export const findPriorEspnSeason = (previousSeasons, seasonId) => {
 
 /**
  * Whether a season's regular-season-plus-playoffs schedule has fully played
- * out -- any season before the real current year always has, and the live
+ * out -- any season before the current NFL season always has (by season, not
+ * calendar year: January's playoffs still belong to last year), and the live
  * one has once its last scoring period has come and gone. Records/Awards
  * read this the same way they already do for Yahoo's `status === 'complete'`,
  * to decide whether a season's final standing counts as a podium yet (crowning
  * a champion off October's standings would be wrong).
  */
-export const isEspnSeasonComplete = ({ seasonId, currentMatchupPeriod, matchupPeriodCount, currentYear = new Date().getFullYear() }) => {
+export const isEspnSeasonComplete = ({ seasonId, currentMatchupPeriod, matchupPeriodCount, currentYear = nflSeasonForDate() }) => {
     const year = parseInt(seasonId);
     if (Number.isFinite(year) && year < currentYear) return true;
 

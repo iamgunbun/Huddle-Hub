@@ -8,6 +8,7 @@ import { resolvePlayerFromMeta } from '../utils/playerPool';
 import { describeExperienceAtDraft } from '../utils/draftContext';
 import styles from './DraftGrader.module.css';
 import { isYahooLeagueId, isEspnLeagueId } from '../utils/platformIds';
+import { authHeaders } from '../utils/authFetch';
 
 const parseGraderResponse = (rawText) => {
     try { 
@@ -308,7 +309,7 @@ export default function DraftGrader() {
         try {
             const response = await fetch('/api/evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
                 body: JSON.stringify({ action: 'draft', prompt: pipelinePrompt })
             });
 

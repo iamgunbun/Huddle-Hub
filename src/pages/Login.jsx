@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import styles from './Login.module.css';
+import { postAsUser } from '../utils/authFetch';
 
 export default function Login() {
     const navigate = useNavigate();
@@ -77,11 +78,7 @@ export default function Login() {
 
                     // Optional call to trigger automated subscription in Resend
                     if (newsletterOptIn) {
-                        fetch('/api/resend', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ action: 'enroll', email: data.user.email })
-                        }).catch((err) => console.error("Newsletter enrollment error:", err));
+                        postAsUser('/api/resend', { action: 'enroll' }).catch((err) => console.error("Newsletter enrollment error:", err));
                     }
                 }
             }

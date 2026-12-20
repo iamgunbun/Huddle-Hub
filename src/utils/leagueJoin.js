@@ -7,6 +7,7 @@
 // teamIdentity.js, where it is tested.
 
 import { supabase } from '../supabaseClient';
+import { authHeaders } from './authFetch';
 import { parseYahooOwnTeams } from './yahooHistory';
 import { fetchAndNormalizeYahooLeague } from './yahooService';
 import { fetchAndNormalizeESPNLeague } from './espnService';
@@ -67,7 +68,7 @@ export const findMyYahooTeam = async (userId, storedLeagueKey) => {
         // not just this one -- the stored key may be an earlier season.
         res = await fetch('/api/yahoo-proxy', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
             body: JSON.stringify({ userId, endpoint: 'users;use_login=1/games;game_codes=nfl/teams' }),
         });
     } catch {

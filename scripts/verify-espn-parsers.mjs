@@ -390,6 +390,11 @@ check('non-numeric entries in the list are ignored', findPriorEspnSeason(['bad',
 
 // --- isEspnSeasonComplete ---
 check(
+    'by default, last season is not "past" during January\u2019s playoffs',
+    isEspnSeasonComplete({ seasonId: new Date().getMonth() <= 1 ? new Date().getFullYear() - 1 : new Date().getFullYear(), currentMatchupPeriod: 15, matchupPeriodCount: 17 }),
+    false
+);
+check(
     'a season before the real current year is always complete',
     isEspnSeasonComplete({ seasonId: 2023, currentMatchupPeriod: 1, matchupPeriodCount: 17, currentYear: 2026 }),
     true
