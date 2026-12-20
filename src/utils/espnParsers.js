@@ -704,6 +704,60 @@ export const parseEspnSchedule = (schedule) => {
 };
 
 /**
+ * The postseason, one entry per playoff game, in the shape the records code
+ * already builds Yahoo's postseason from (groupPlayoffRounds in yahooHistory).
+ *
+ * ESPN tags every matchup with the bracket it belongs to: WINNERS_BRACKET is
+ * the championship, the *_CONSOLATION_LADDER tiers are everything else, and a
+ * regular-season game is NONE. parseEspnSchedule above drops that tag, which
+ * left ESPN with no way to tell a playoff game from week 3 -- so the records
+ * page fell through to Sleeper's bracket endpoint with an ESPN id and showed
+ * no postseason at all.
+ *
+ * The week is ESPN's matchup period. For a league whose playoff rounds each
+ * last one week that is the NFL week; a two-week round is one period, which
+ * is the right grouping for a round even though its label then reads the
+ * period number rather than the calendar week.
+ */
+export const parseEspnPlayoffMatchups = (schedule) => {
+    const rows = Array.isArray(schedule) ? schedule : [];
+    const games = [];
+
+    rows.forEach(m => {
+        const tier = String(m?.playoffTierType || '').toUpperCase();
+        if (!tier || tier === 'NONE') return;
+
+        const week = m?.matchupPeriodId;
+        if (!Number.isFinite(week)) return;
+
+        // A bracket bye has one side and no result to record.
+        const home = m?.home;
+        const away = m?.away;
+        if (!home || home.teamId === undefined || !away || away.teamId === undefined) return;
+
+        // ESPN says who won, or UNDECIDED for a game not yet finished. Older
+        // seasons sometimes omit it; then any points at all means it was played.
+        const winner = String(m?.winner || '').toUpperCase();
+        const played = winner
+            ? winner !== 'UNDECIDED'
+            : ((home.totalPoints || 0) > 0 || (away.totalPoints || 0) > 0);
+
+        games.push({
+            week,
+            isPlayoffs: true,
+            isConsolation: tier !== 'WINNERS_BRACKET',
+            played,
+            teams: [
+                { roster_id: home.teamId, points: home.totalPoints ?? 0 },
+                { roster_id: away.teamId, points: away.totalPoints ?? 0 },
+            ],
+        });
+    });
+
+    return games;
+};
+
+/**
  * ESPN transactions, in the shape the transactions views already consume
  * (Sleeper's, same target fetchYahooTransactions produces): adds/drops as
  * playerId -> rosterId maps, plus the roster ids involved.

@@ -107,3 +107,29 @@
     opacity: 0.6;
     cursor: not-allowed;
 }
+/* Which platform the league is on, so "connect Yahoo" or "pick your ESPN
+   team" never arrives without context. */
+.platformTag {
+    display: inline-block;
+    margin: -18px 0 26px 0;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #94a3b8;
+    font-size: 0.72em;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.teamName {
+    color: #eebf1c;
+}
+
+.helpText {
+    color: #64748b;
+    font-size: 0.8em;
+    line-height: 1.5;
+    margin: 0;
+}

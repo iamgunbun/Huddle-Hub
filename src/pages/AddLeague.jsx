@@ -1,10 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { takeYahooReturn, fetchStoredEspnSwid } from '../utils/leagueJoin';
 import { supabase } from '../supabaseClient';
 import { useLeague } from '../context/LeagueContext';
 import { fetchAndNormalizeESPNLeague } from '../utils/espnService';
+import { parseEspnLeagueRosters } from '../utils/espnParsers';
 import { parseYahooOwnTeams } from '../utils/yahooHistory';
 import { findSleeperLeagueUser, isSleeperCommissioner, teamClaimKey } from '../utils/leagueMembership';
+import { findEspnTeamBySwid, claimableTeams } from '../utils/teamIdentity';
+import TeamPicker from '../components/TeamPicker';
 import styles from './AddLeague.module.css';
 import { resolveImageSrc, onImageError } from '../utils/imageFallback';
 
@@ -27,6 +31,8 @@ export default function AddLeague() {
     const [swid, setSwid] = useState('');
     const [showPrivateFields, setShowPrivateFields] = useState(false);
     const [espnLinkCopied, setEspnLinkCopied] = useState(false);
+    // The team picked from a found ESPN league when no SWID identified it.
+    const [espnPick, setEspnPick] = useState(null);
 
     // UI States
     const [loading, setLoading] = useState(false);
@@ -37,6 +43,14 @@ export default function AddLeague() {
 
     useEffect(() => {
         if (searchParams.get('linked') === 'yahoo') {
+            // Yahoo always sends people back here, even when they started
+            // connecting from a league invite. If they did, carry on where
+            // they actually were -- their team is waiting on the invite.
+            const backToInvite = takeYahooReturn();
+            if (backToInvite) {
+                navigate(backToInvite, { replace: true });
+                return;
+            }
             setActiveTab('yahoo');
             setIsYahooLinked(true);
         } else if (searchParams.get('integration') === 'failed') {
@@ -48,7 +62,7 @@ export default function AddLeague() {
             // making them re-select it.
             setActiveTab('espn');
         }
-    }, [searchParams]);
+    }, [searchParams, navigate]);
 
     const searchSleeper = async (e) => {
         e.preventDefault();
@@ -115,6 +129,7 @@ export default function AddLeague() {
         setLoading(true);
         setErrorMsg(null);
         setFoundLeagues([]);
+        setEspnPick(null);
 
         try {
             const hasCookies = !!(espnS2.trim() && swid.trim());
@@ -125,12 +140,26 @@ export default function AddLeague() {
                 throw new Error("Could not locate ESPN league. Verify the ID and try again.");
             }
 
+            // Which of the league's teams is theirs. ESPN never says on its
+            // own -- this used to fall back to the LEAGUE's name, which then
+            // stood in as everyone's team, so the second person to connect an
+            // ESPN league was refused as "already connected by another
+            // account". A SWID (typed in here or saved from an earlier
+            // private league) names the team exactly; without one, they pick.
+            const { data: { session } } = await supabase.auth.getSession();
+            const knownSwid = cookies.swid
+                || await fetchStoredEspnSwid(session?.user?.id).catch(() => null);
+            const { rosters } = parseEspnLeagueRosters(normalized.raw_espn, { resolvedSwid: knownSwid });
+            const mine = findEspnTeamBySwid(rosters, knownSwid);
+
             setFoundLeagues([{
                 id: normalized.id,
                 name: normalized.name,
                 avatar: normalized.avatar,
                 platform: 'espn',
-                cookies: hasCookies ? cookies : null
+                cookies: hasCookies ? cookies : null,
+                managerName: mine?.team_name || null,
+                teams: claimableTeams(rosters, [], session?.user?.id || null),
             }]);
         } catch (err) {
             setErrorMsg(err.message || "Failed to connect to ESPN league.");
@@ -312,6 +341,14 @@ export default function AddLeague() {
     };
 
     const connectLeague = async (league) => {
+        // Before anything is written: an ESPN league needs to know which team
+        // is theirs, and finding that out after the league row exists would
+        // leave it behind for nobody.
+        if (league.platform === 'espn' && !league.managerName && !espnPick) {
+            setErrorMsg("Pick which team is yours first.");
+            return;
+        }
+
         setLoading(true);
         setErrorMsg(null);
         try {
@@ -403,7 +440,18 @@ export default function AddLeague() {
             // commissioner as the league's owner, which is on the same call that
             // confirms membership.
             let isCommissioner = !!league.isCommissioner;
-            let teamName = league.managerName || sleeperUsername.trim() || league.name;
+            // Never the league's own name. That stood in as a team name
+            // whenever a platform's lookup came back empty, and the database
+            // allows one account per team name -- so it locked a league to
+            // whoever connected first. No name is safe: the database treats
+            // it as "not identified yet", which several members can share.
+            let teamName = league.managerName
+                || (league.platform === 'sleeper' ? sleeperUsername.trim() : '')
+                || null;
+
+            if (league.platform === 'espn') {
+                teamName = league.managerName || espnPick?.teamName || null;
+            }
 
             if (league.platform === 'sleeper') {
                 const me = await findMeInSleeperLeague(league);
@@ -665,27 +713,44 @@ export default function AddLeague() {
                     <div className={styles.resultsContainer}>
                         <h3 className={styles.resultsTitle}>Available Leagues</h3>
                         <div className={styles.leagueList}>
-                            {foundLeagues.map(league => (
-                                <div key={league.id} className={styles.leagueItem}>
-                                    <div className={styles.leagueInfo}>
-                                        <img src={resolveImageSrc(league.avatar, '/fallback.png')} alt="Logo" className={styles.leagueAvatar} referrerPolicy="no-referrer" onError={onImageError(league.avatar, '/fallback.png')} />
-                                        <div className={styles.leagueMeta}>
-                                            <span className={styles.leagueName}>{league.name}</span>
-                                            <span className={styles.leaguePlatform}>
-                                                {league.platform === 'sleeper' ? 'Sleeper API' : league.platform === 'yahoo' ? 'Yahoo Fantasy' : 'ESPN Fantasy'}
-                                            </span>
+                            {foundLeagues.map(league => {
+                                const needsPick = league.platform === 'espn' && !league.managerName;
+                                return (
+                                    <div key={league.id}>
+                                        <div className={styles.leagueItem}>
+                                            <div className={styles.leagueInfo}>
+                                                <img src={resolveImageSrc(league.avatar, '/fallback.png')} alt="Logo" className={styles.leagueAvatar} referrerPolicy="no-referrer" onError={onImageError(league.avatar, '/fallback.png')} />
+                                                <div className={styles.leagueMeta}>
+                                                    <span className={styles.leagueName}>{league.name}</span>
+                                                    <span className={styles.leaguePlatform}>
+                                                        {league.platform === 'sleeper' ? 'Sleeper API' : league.platform === 'yahoo' ? 'Yahoo Fantasy' : 'ESPN Fantasy'}
+                                                        {league.platform === 'espn' && league.managerName && ` \u00b7 Your team: ${league.managerName}`}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={styles.connectBtn}
+                                                onClick={() => connectLeague(league)}
+                                                disabled={loading || (needsPick && !espnPick)}
+                                            >
+                                                Connect
+                                            </button>
                                         </div>
+                                        {needsPick && league.teams?.length > 0 && (
+                                            <div className={styles.teamPick}>
+                                                <p className={styles.teamPickLabel}>Which team is yours?</p>
+                                                <TeamPicker
+                                                    teams={league.teams}
+                                                    selectedRosterId={espnPick?.rosterId}
+                                                    onSelect={setEspnPick}
+                                                    disabled={loading}
+                                                />
+                                            </div>
+                                        )}
                                     </div>
-                                    <button 
-                                        type="button"
-                                        className={styles.connectBtn} 
-                                        onClick={() => connectLeague(league)}
-                                        disabled={loading}
-                                    >
-                                        Connect
-                                    </button>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 )}

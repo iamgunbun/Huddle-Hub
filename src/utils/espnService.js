@@ -4,6 +4,7 @@ import { fromEspnLeagueId, parseEspnLeagueId, toEspnSeasonLeagueId } from './pla
 import {
     parseEspnLeagueRosters,
     parseEspnSchedule,
+    parseEspnPlayoffMatchups,
     parseEspnTransactions,
     parseEspnDraftDetail,
     findPriorEspnSeason,
@@ -294,6 +295,20 @@ export const fetchESPNCommissionerStatus = async (leagueId, passedUserId = null)
 // history walk) doesn't refetch the same season repeatedly.
 const scheduleCache = new Map();
 
+// The raw schedule, kept as ESPN sent it. The week-by-week view above throws
+// away which bracket a game belongs to, and the postseason needs exactly that,
+// so both views read from this one fetch rather than each asking ESPN.
+const rawScheduleCache = new Map();
+
+const loadRawEspnSchedule = async (leagueId, userId, bypassCache = false) => {
+    const cacheKey = `${leagueId}:${userId}`;
+    if (!bypassCache && rawScheduleCache.has(cacheKey)) return rawScheduleCache.get(cacheKey);
+    const data = await espnProxyRequest(leagueId, { views: ['mMatchup'] }, userId);
+    const raw = Array.isArray(data?.schedule) ? data.schedule : [];
+    rawScheduleCache.set(cacheKey, raw);
+    return raw;
+};
+
 export const fetchESPNSchedule = async (leagueId, { passedUserId = null, bypassCache = false } = {}) => {
     const userId = await getUserId(passedUserId);
     if (!userId) return {};
@@ -301,13 +316,24 @@ export const fetchESPNSchedule = async (leagueId, { passedUserId = null, bypassC
     if (!bypassCache && scheduleCache.has(cacheKey)) return scheduleCache.get(cacheKey);
 
     try {
-        const data = await espnProxyRequest(leagueId, { views: ['mMatchup'] }, userId);
-        const byWeek = data ? parseEspnSchedule(data.schedule) : {};
+        const byWeek = parseEspnSchedule(await loadRawEspnSchedule(leagueId, userId, bypassCache));
         scheduleCache.set(cacheKey, byWeek);
         return byWeek;
     } catch (err) {
         console.error("ESPN Schedule Adapter Error:", err);
         return {};
+    }
+};
+
+/** Every playoff game of the season, tagged championship or consolation. */
+export const fetchESPNPlayoffMatchups = async (leagueId, { passedUserId = null } = {}) => {
+    const userId = await getUserId(passedUserId);
+    if (!userId) return [];
+    try {
+        return parseEspnPlayoffMatchups(await loadRawEspnSchedule(leagueId, userId));
+    } catch (err) {
+        console.error("ESPN Playoffs Adapter Error:", err);
+        return [];
     }
 };
 
