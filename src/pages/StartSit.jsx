@@ -4,6 +4,7 @@ import { loadPlayers, getLeagueData, getNflState } from '../utils/helper';
 import { scoreStatLine } from '../utils/yahooScoring';
 import { isForeignPlatformLeague, sleeperFeedKey } from '../utils/platformIds';
 import styles from './StartSit.module.css';
+import { authHeaders } from '../utils/authFetch';
 
 const NFL_TEAMS = new Set([
     'ARI','ATL','BAL','BUF','CAR','CHI','CIN','CLE','DAL','DEN','DET','GB',
@@ -404,7 +405,7 @@ export default function StartSit() {
         try {
             const response = await fetch('/api/evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
                 body: JSON.stringify({ action: 'start-sit', prompt: pipelinePrompt })
             });
 

@@ -1,0 +1,61 @@
+.card {
+    background: rgba(238, 191, 28, 0.06);
+    border: 1px solid rgba(238, 191, 28, 0.35);
+    border-left: 4px solid #eebf1c;
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 20px;
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #eebf1c;
+    font-weight: 900;
+    font-size: 1em;
+    margin-bottom: 6px;
+}
+
+.header i {
+    font-size: 20px;
+}
+
+.copy {
+    color: #cbd5e1;
+    font-size: 0.85em;
+    line-height: 1.55;
+    margin: 0 0 14px 0;
+}
+
+.error {
+    color: #ef4444;
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.82em;
+    font-weight: 700;
+    margin-bottom: 12px;
+}
+
+.save {
+    width: 100%;
+    margin-top: 14px;
+    padding: 13px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 900;
+    font-size: 0.85em;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #1a1407;
+    background: linear-gradient(180deg, #ffe27a, #eebf1c);
+}
+
+.save:disabled {
+    opacity: 0.55;
+    cursor: default;
+}

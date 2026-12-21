@@ -1,6 +1,7 @@
 import { supabase } from '../supabaseClient';
 import { runWithConcurrency } from './concurrency';
 import { noteYahooResponse } from './yahooAuthState';
+import { authHeaders } from './authFetch';
 import { buildYahooScoringSettings } from './yahooScoring';
 import {
     parseYahooStandings,
@@ -75,9 +76,11 @@ const DEFAULT_POSITIONS = ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'FLEX', 'K', 'DEF
 const yahooProxyRequest = async (userId, endpointForKey, key, label) => {
     if (!key) return null;
     try {
+        // The proxy acts as whoever the session token says; `userId` is
+        // only kept for older deployed proxies and is ignored by this one.
         const res = await fetch('/api/yahoo-proxy', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
             body: JSON.stringify({ userId, endpoint: endpointForKey(key) })
         });
         noteYahooResponse(res.status);
@@ -405,10 +408,11 @@ export const fetchAndNormalizeYahooRosters = async (leagueId, passedUserId = nul
         // Step 2: Fetch every team's roster explicitly in parallel
         // (team keys come straight from the standings response above, so they
         // don't need cleanYahooKey/fallback handling -- they're already correct)
+        const sessionHeaders = await authHeaders();
         const teamPromises = teamKeys.map(tKey =>
             fetch('/api/yahoo-proxy', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...sessionHeaders },
                 body: JSON.stringify({ userId, endpoint: `team/${tKey}/roster` })
             }).then(async (res) => {
                 noteYahooResponse(res.status);

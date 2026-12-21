@@ -17,6 +17,8 @@
 
 import { Webhook } from 'svix';
 import { createClient } from '@supabase/supabase-js';
+import { timingSafeEqual } from 'node:crypto';
+import { verifiedUser, rejectUnauthenticated } from '../src/utils/requestAuth.js';
 
 const supabase = createClient(
     process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL,
@@ -345,7 +347,10 @@ const sendWelcomeEmail = async (res, { email, leagueName }) => {
         return res.status(200).json({ sent: false, reason: 'not_configured' });
     }
 
-    const safeLeagueName = leagueName && typeof leagueName === 'string' ? leagueName : 'your league';
+    // Shown in the subject line and body; escaped in the HTML, and kept to a
+    // league-name length so it can't carry a paragraph of someone's text.
+    const trimmedName = typeof leagueName === 'string' ? leagueName.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+    const safeLeagueName = trimmedName || 'your league';
 
     const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -499,6 +504,15 @@ const handleWebhook = async (req, res, rawBody) => {
     return res.json({ received: true });
 };
 
+const isInternalCall = (req) => {
+    const secret = process.env.CRON_SECRET || '';
+    const given = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
+    if (!secret || !given) return false;
+    const a = Buffer.from(given);
+    const b = Buffer.from(secret);
+    return a.length === b.length && timingSafeEqual(a, b);
+};
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         return res.status(405).json({ error: 'Method Not Allowed' });
@@ -517,10 +531,26 @@ export default async function handler(req, res) {
         const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : {};
         const { action } = body;
 
-        if (action === 'welcome') return await sendWelcomeEmail(res, body);
-        if (action === 'enroll') return await enrollSubscriber(res, body);
-        if (action === 'update') return await updateSubscriber(res, body);
-        if (action === 'pro-welcome') return await sendProWelcomeEmail(res, body);
+        // Server-to-server only (api/stripe-webhook.js, after a verified
+        // Stripe event), proven with the shared server secret.
+        if (action === 'pro-welcome') {
+            if (!isInternalCall(req)) return res.status(403).json({ error: 'Forbidden' });
+            return await sendProWelcomeEmail(res, body);
+        }
+
+        // The app's own actions are about the signed-in user and nobody else:
+        // the address is the one on their verified session, never one from
+        // the request. These used to take any address from anyone, which let
+        // a stranger send Huddle-branded mail to whoever they liked,
+        // subscribe them to the newsletter, or unsubscribe them.
+        if (action === 'welcome' || action === 'enroll' || action === 'update') {
+            const caller = await verifiedUser(supabase, req);
+            if (!caller?.email) return rejectUnauthenticated(res);
+            const own = { ...body, email: caller.email };
+            if (action === 'welcome') return await sendWelcomeEmail(res, own);
+            if (action === 'enroll') return await enrollSubscriber(res, own);
+            return await updateSubscriber(res, own);
+        }
         if (action === 'pro-welcome-backfill') return await sendProWelcomeBackfill(req, res, body);
 
         return res.status(400).json({ error: 'Unknown or missing action' });

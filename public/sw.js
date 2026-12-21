@@ -34,7 +34,12 @@ self.addEventListener('notificationclick', function(event) {
                 }
             }
             if (clients.openWindow) {
-                return clients.openWindow(event.notification.data.url);
+                // Only ever a page on this site. The link travels inside the
+                // push, so anything else (another origin, "//host") is
+                // ignored in favour of the home page.
+                const url = event.notification.data && event.notification.data.url;
+                const safe = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
+                return clients.openWindow(safe ? url : '/');
             }
         })
     );

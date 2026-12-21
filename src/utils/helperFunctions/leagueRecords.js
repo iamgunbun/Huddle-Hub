@@ -7,7 +7,7 @@ import { getManagers, round, sortHighAndLow } from './universalFunctions';
 import { Records } from '../dataClasses';
 import { getBrackets } from './leagueBrackets';
 import { fetchYahooScoreboardWeeks } from '../yahooService';
-import { fetchESPNSchedule } from '../espnService';
+import { fetchESPNSchedule, fetchESPNPlayoffMatchups } from '../espnService';
 import { groupPlayoffRounds, isSameLeagueChain } from '../yahooHistory';
 import { isYahooLeagueId as isYahooLeague, isEspnLeagueId } from '../platformIds';
 
@@ -360,6 +360,14 @@ const processPlayoffs = async ({curSeason, playoffRecords, year, week, rosters, 
         return processYahooPlayoffs({curSeason, playoffRecords, year, rosters, leagueData});
     }
 
+    // ESPN has no bracket endpoint either, but tags every postseason game with
+    // its bracket. Without this branch an ESPN id fell through to Sleeper's
+    // bracket endpoint below, which knows nothing about it, and the league's
+    // playoff records came back empty.
+    if (isEspnLeagueId(curSeason)) {
+        return processEspnPlayoffs({curSeason, playoffRecords, year, rosters, leagueData});
+    }
+
     const bracketData = await getBrackets(curSeason).catch(() => null);
     
     if (!bracketData) return null;
@@ -431,7 +439,23 @@ const processYahooPlayoffs = async ({curSeason, playoffRecords, year, rosters, l
     const scoreboard = await fetchYahooScoreboardWeeks(curSeason, weeks)
         .catch((err) => { console.error(err); return []; });
 
-    const rounds = groupPlayoffRounds(scoreboard);
+    return digestPlayoffGames({games: scoreboard, playoffsStart, playoffRecords, rosters, year});
+}
+
+// ESPN's postseason, from the schedule's own bracket tags. Same shape as
+// Yahoo's once parsed, so it goes through the same digest.
+const processEspnPlayoffs = async ({curSeason, playoffRecords, year, rosters, leagueData}) => {
+    if (!year) return null;
+    const playoffsStart = parseInt(leagueData?.settings?.playoff_week_start) || 15;
+    const games = await fetchESPNPlayoffMatchups(curSeason)
+        .catch((err) => { console.error(err); return []; });
+    return digestPlayoffGames({games, playoffsStart, playoffRecords, rosters, year});
+}
+
+// Both scoreboard platforms: a flat list of tagged playoff games, regrouped
+// into rounds by week and folded into the season's postseason records.
+const digestPlayoffGames = ({games, playoffsStart, playoffRecords, rosters, year}) => {
+    const rounds = groupPlayoffRounds(games);
     if (!rounds.length) return null;
 
     let seasonPointsRecord = [];

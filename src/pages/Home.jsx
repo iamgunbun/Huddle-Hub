@@ -9,10 +9,13 @@ import { resolveImageSrc, onImageError } from '../utils/imageFallback';
 import ProjectionsPanel from '../components/Projections/ProjectionsPanel';
 import { fetchDuesTransactions } from '../utils/duesTransactions';
 import { countMovesByRoster, listMovesForRoster, teamBalance } from '../utils/leagueDues';
+import { pickMyRosterId } from '../utils/leaguePreview';
+import { teamIsUnresolved } from '../utils/teamIdentity';
+import ClaimTeamCard from '../components/ClaimTeamCard';
 
 export default function Home() {
     const navigate = useNavigate();
-    const { activeLeague, loading: leagueLoading } = useLeague();
+    const { activeLeague, loading: leagueLoading, patchActiveLeague } = useLeague();
          
     const [copyLinkText, setCopyLinkText] = useState('Copy Invite Link');
     const [isMobile, setIsMobile] = useState(window.innerWidth <= 1100);
@@ -28,6 +31,8 @@ export default function Home() {
     const [duesConfigured, setDuesConfigured] = useState(false);
     const [myTxnCount, setMyTxnCount] = useState(0);
     const [myBalanceOwed, setMyBalanceOwed] = useState(0);
+    // { rosters, userId } when this account's team in the league is unknown.
+    const [teamToClaim, setTeamToClaim] = useState(null);
 
     const [fantasyNews, setFantasyNews] = useState([]);
     const [loadingNews, setLoadingNews] = useState(true);
@@ -105,6 +110,9 @@ export default function Home() {
             const isYahoo = platform === 'yahoo';
             const isSleeper = platform === 'sleeper';
             const isEspn = platform === 'espn';
+            // Cleared on every load so a prompt for one league can't follow
+            // the person into another.
+            setTeamToClaim(null);
 
             try {
                 const { data: { session } } = await supabase.auth.getSession();
@@ -239,7 +247,6 @@ export default function Home() {
                     // --- YAHOO PLATFORM ROUTING ---
                     let currentRole = activeLeague.is_commissioner || ulData?.is_commissioner ? 'Commissioner' : 'Member';
                     setLeagueRole(currentRole);
-                    setMyTxnCount(0);
 
                     // Yahoo leagues walk their own season chain now, so the hub
                     // can show real tenure and a real reigning champion instead
@@ -260,32 +267,38 @@ export default function Home() {
                         setLeagueTenure("Yahoo League");
                     }
 
+                    // Yahoo marks the account's own team outright, which beats
+                    // matching a stored name; the name is the fallback.
+                    const yahooRosters = await getLeagueRosters(targetId, { teamsOnly: true });
+                    const myRosterId = pickMyRosterId(yahooRosters?.rosters || {}, activeLeague.team_name);
+
+                    // Moves are counted the same way, from the same function,
+                    // as the commissioner's dues screen. This used to be a flat
+                    // zero, so a Yahoo member's own balance left out every
+                    // transaction fee the commissioner's ledger was charging.
+                    let yahooMoves = 0;
+                    if (myRosterId) {
+                        const feed = await fetchDuesTransactions(targetId);
+                        yahooMoves = countMovesByRoster({
+                            transactions: feed.transactions,
+                            isDefense: feed.isDefense,
+                            excludeDefenses: dbLeagueMeta?.exclude_defenses_from_fees ?? false,
+                        })[myRosterId] || 0;
+                    }
+                    setMyTxnCount(yahooMoves);
+
                     const isDuesSetUp = dbLeagueMeta?.dues_amount !== null && dbLeagueMeta?.dues_amount !== undefined && dbLeagueMeta?.dues_amount !== '';
                     setDuesConfigured(isDuesSetUp);
 
-                    if (isDuesSetUp) {
-                        const baseDues = Number(dbLeagueMeta.dues_amount) || 0;
-                        const ledger = dbLeagueMeta.financial_ledger || {};
-
-                        // The ledger is keyed by ROSTER ID -- that's what the
-                        // dues manager writes. This was reading it by team name,
-                        // which never matches a key, so every payment recorded
-                        // for a Yahoo league came back as nothing collected.
-                        //
-                        // Yahoo marks the account's own team outright, which
-                        // beats matching a stored name against a team's.
-                        const yahooRosters = await getLeagueRosters(targetId, { teamsOnly: true });
-                        const myRoster = Object.values(yahooRosters?.rosters || {})
-                            .find(r => r?.is_owned_by_current_login);
-
-                        const collectedAmount = myRoster
-                            ? Number(ledger[String(myRoster.roster_id)]) || 0
-                            : 0;
-
-                        setMyBalanceOwed(baseDues - collectedAmount);
-                    } else {
-                        setMyBalanceOwed(0);
-                    }
+                    // The ledger is keyed by ROSTER ID -- that's what the dues
+                    // manager writes.
+                    setMyBalanceOwed(isDuesSetUp ? teamBalance({
+                        baseDues: dbLeagueMeta.dues_amount,
+                        moves: yahooMoves,
+                        txnFeeAmount: dbLeagueMeta.txn_fee_amount,
+                        enableTxnFees: dbLeagueMeta.enable_txn_fees,
+                        paid: myRosterId ? (dbLeagueMeta.financial_ledger || {})[myRosterId] : 0,
+                    }).balance : 0);
 
                     const latestPodium = [...(podiums || [])].sort((a, b) => b.year - a.year)[0];
                     setRecentChamp(latestPodium?.champion !== undefined
@@ -321,11 +334,18 @@ export default function Home() {
                         setLeagueTenure("ESPN League");
                     }
 
-                    // ESPN flags the connecting account's own team outright (by
-                    // its SWID), which beats matching a stored team name.
-                    const myRoster = Object.values(espnRosters?.rosters || {})
-                        .find(r => r?.is_owned_by_current_login);
-                    const myRosterId = myRoster ? String(myRoster.roster_id) : null;
+                    // ESPN flags the connecting account's own team outright when
+                    // a SWID is saved; otherwise it's the team they picked when
+                    // they joined. pickMyRosterId tries the flag, then the name.
+                    const espnRosterMap = espnRosters?.rosters || {};
+                    const myRosterId = pickMyRosterId(espnRosterMap, activeLeague.team_name);
+
+                    // Neither -- typically a league connected before ESPN
+                    // could tell its members apart, which stored the LEAGUE's
+                    // name as everyone's team. Ask them, once.
+                    if (userId && teamIsUnresolved(espnRosterMap, activeLeague.team_name)) {
+                        setTeamToClaim({ rosters: espnRosterMap, userId });
+                    }
 
                     // Transaction fees are charged per add, so the count has to
                     // come from this account's own adds -- the same rule the
@@ -481,6 +501,19 @@ export default function Home() {
 
     return (
         <div className={styles.homeContainer}>
+            {teamToClaim && (
+                <ClaimTeamCard
+                    league={activeLeague}
+                    rosters={teamToClaim.rosters}
+                    userId={teamToClaim.userId}
+                    onClaimed={(teamName) => {
+                        setTeamToClaim(null);
+                        // Changing the active league reloads this page's data,
+                        // so the balance and team fill in straight away.
+                        patchActiveLeague({ team_name: teamName });
+                    }}
+                />
+            )}
             {!isMobile ? (
                 <div className={styles.dashboardGrid}>
                     <div className={styles.column}>

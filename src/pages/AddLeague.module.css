@@ -307,3 +307,18 @@
 .connectBtn:active {
     transform: scale(0.95);
 }
+/* Under a found ESPN league when no SWID said which team is theirs. */
+.teamPick {
+    margin-top: 10px;
+    padding: 14px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid rgba(238, 191, 28, 0.2);
+}
+
+.teamPickLabel {
+    color: #cbd5e1;
+    font-size: 0.85em;
+    font-weight: 700;
+    margin: 0 0 10px 0;
+}

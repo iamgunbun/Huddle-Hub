@@ -9,6 +9,7 @@ import { syncActiveLeague } from '../utils/leagueInfo';
 import styles from './Managers.module.css';
 import { resolveImageSrc, onImageError } from '../utils/imageFallback';
 import { isYahooLeagueId } from '../utils/platformIds';
+import { authHeaders } from '../utils/authFetch';
 
 // The same season-by-season wins/losses walk the AI eval used to do inside
 // the serverless function itself, via raw Sleeper-only fetches -- which is
@@ -306,7 +307,7 @@ export default function Managers() {
 
             const response = await fetch('/api/evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
                 body: JSON.stringify({
                     action: 'manager',
                     managerId: manager.managerId,

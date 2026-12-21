@@ -11,6 +11,8 @@ import {
     indexBlocksByRoster, BLOCK_POSITIONS,
 } from '../utils/tradeFinder';
 import { supabase } from '../supabaseClient';
+import { authHeaders } from '../utils/authFetch';
+import { nflSeasonForDate } from '../utils/seasonRollover';
 
 // Fantasy regular seasons end here in every format this app supports, so
 // rest-of-season value stops counting at it rather than running to week 18.
@@ -424,7 +426,7 @@ export default function TradeGrader() {
             You are an expert NFL fantasy football analyst for a ${leagueType} format league. Evaluate this exact trade proposal.
             
             CRITICAL ROSTER OVERRIDE:
-            Do not rely on historical training data for player teams, depth charts, or injury statuses. Treat the "CURRENT TEAM" and "Status" provided below as absolute, up-to-date facts for the ${new Date().getFullYear()} season. Base your evaluation strictly on this current context.
+            Do not rely on historical training data for player teams, depth charts, or injury statuses. Treat the "CURRENT TEAM" and "Status" provided below as absolute, up-to-date facts for the ${nflSeasonForDate()} season. Base your evaluation strictly on this current context.
 
             SIDE A RECEIVES:
             ${formatSideA || '- Nothing'}
@@ -450,7 +452,7 @@ export default function TradeGrader() {
         try {
             const response = await fetch('/api/evaluate', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
                 body: JSON.stringify({ action: 'trade', prompt: pipelinePrompt })
             });
 

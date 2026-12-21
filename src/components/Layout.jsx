@@ -7,6 +7,7 @@ import MobileTopNav from './MobileTopNav';
 import MobileBottomNav from './MobileBottomNav';
 import PremiumModal from './PremiumModal';
 import YahooReconnectBanner from './YahooReconnectBanner';
+import SeasonRolloverBanner from './SeasonRolloverBanner';
 import { useLeague } from '../context/LeagueContext';
 
 export default function Layout() {
@@ -73,7 +74,7 @@ export default function Layout() {
                 {/* Above the outlet, not inside a page: an expired Yahoo link
                     empties every page at once, so the prompt has to follow the
                     user around rather than live on whichever one they opened. */}
-                <div style={{ padding: '0 20px' }}><YahooReconnectBanner /></div>
+                <div style={{ padding: '0 20px' }}><YahooReconnectBanner /><SeasonRolloverBanner /></div>
                 <Outlet />
             </main>
 

@@ -1,9 +1,12 @@
 // src/utils/espnService.js
 import { supabase } from '../supabaseClient';
+import { authHeaders } from './authFetch';
+import { nflSeasonForDate } from './seasonRollover';
 import { fromEspnLeagueId, parseEspnLeagueId, toEspnSeasonLeagueId } from './platformIds';
 import {
     parseEspnLeagueRosters,
     parseEspnSchedule,
+    parseEspnPlayoffMatchups,
     parseEspnTransactions,
     parseEspnDraftDetail,
     findPriorEspnSeason,
@@ -55,24 +58,48 @@ const getUserId = async (explicitUserId) => {
 // ("espn:123:2024" -- see platformIds.js), or the current year. A caller
 // walking a league's history never has to pass `year` itself -- it's carried
 // by the id its own previous_league_id chain produces.
+// Leagues whose current season turned out to be the year before the date's
+// (renewed late, or not yet) -- remembered so each later call asks once.
+const espnSeasonFallback = new Map();
+
+const postEspnProxy = async (body) => fetch('/api/espn-proxy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+    body: JSON.stringify(body),
+});
+
 const espnProxyRequest = async (leagueId, { views, scoringPeriodId, year } = {}, userId = null, explicitCookies = {}) => {
     const { leagueId: cleanId, year: idYear } = parseEspnLeagueId(leagueId);
     if (!cleanId) return null;
     const resolvedUserId = await getUserId(userId);
 
-    const response = await fetch('/api/espn-proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            leagueId: cleanId,
-            year: year || idYear || new Date().getFullYear(),
-            views,
-            scoringPeriodId,
-            espnS2: explicitCookies?.espn_s2,
-            swid: explicitCookies?.swid,
-            userId: resolvedUserId,
-        }),
+    // With no season named, ask for the NFL season by date -- not the
+    // calendar year, which flips on January 1st in the middle of the
+    // playoffs. From March that is the new year, which a league only has
+    // once it's been renewed; until then ESPN says it doesn't exist and the
+    // previous season is the current one.
+    const explicitYear = year || idYear;
+    const defaultYear = nflSeasonForDate();
+    const firstYear = explicitYear || espnSeasonFallback.get(cleanId) || defaultYear;
+
+    const bodyFor = (seasonYear) => ({
+        leagueId: cleanId,
+        year: seasonYear,
+        views,
+        scoringPeriodId,
+        espnS2: explicitCookies?.espn_s2,
+        swid: explicitCookies?.swid,
+        userId: resolvedUserId,
     });
+
+    let response = await postEspnProxy(bodyFor(firstYear));
+    if (!explicitYear && firstYear === defaultYear && (response.status === 404 || response.status === 401)) {
+        const retry = await postEspnProxy(bodyFor(defaultYear - 1));
+        if (retry.ok) {
+            espnSeasonFallback.set(cleanId, defaultYear - 1);
+            response = retry;
+        }
+    }
 
     if (response.status === 401) {
         throw new Error("Private ESPN League: Please provide valid espn_s2 and SWID cookies.");
@@ -130,7 +157,7 @@ export const fetchAndNormalizeESPNLeague = async (leagueId, cookies = {}, userId
             ? false
             : String(data.settings.draftSettings?.type || '').toUpperCase() === 'AUCTION';
 
-        const seasonId = parseInt(data.seasonId) || new Date().getFullYear();
+        const seasonId = parseInt(data.seasonId) || nflSeasonForDate();
 
         const priorYear = findPriorEspnSeason(data.status?.previousSeasons, seasonId);
         const previousLeagueId = priorYear !== null ? toEspnSeasonLeagueId(cleanId, priorYear) : null;
@@ -294,6 +321,20 @@ export const fetchESPNCommissionerStatus = async (leagueId, passedUserId = null)
 // history walk) doesn't refetch the same season repeatedly.
 const scheduleCache = new Map();
 
+// The raw schedule, kept as ESPN sent it. The week-by-week view above throws
+// away which bracket a game belongs to, and the postseason needs exactly that,
+// so both views read from this one fetch rather than each asking ESPN.
+const rawScheduleCache = new Map();
+
+const loadRawEspnSchedule = async (leagueId, userId, bypassCache = false) => {
+    const cacheKey = `${leagueId}:${userId}`;
+    if (!bypassCache && rawScheduleCache.has(cacheKey)) return rawScheduleCache.get(cacheKey);
+    const data = await espnProxyRequest(leagueId, { views: ['mMatchup'] }, userId);
+    const raw = Array.isArray(data?.schedule) ? data.schedule : [];
+    rawScheduleCache.set(cacheKey, raw);
+    return raw;
+};
+
 export const fetchESPNSchedule = async (leagueId, { passedUserId = null, bypassCache = false } = {}) => {
     const userId = await getUserId(passedUserId);
     if (!userId) return {};
@@ -301,13 +342,24 @@ export const fetchESPNSchedule = async (leagueId, { passedUserId = null, bypassC
     if (!bypassCache && scheduleCache.has(cacheKey)) return scheduleCache.get(cacheKey);
 
     try {
-        const data = await espnProxyRequest(leagueId, { views: ['mMatchup'] }, userId);
-        const byWeek = data ? parseEspnSchedule(data.schedule) : {};
+        const byWeek = parseEspnSchedule(await loadRawEspnSchedule(leagueId, userId, bypassCache));
         scheduleCache.set(cacheKey, byWeek);
         return byWeek;
     } catch (err) {
         console.error("ESPN Schedule Adapter Error:", err);
         return {};
+    }
+};
+
+/** Every playoff game of the season, tagged championship or consolation. */
+export const fetchESPNPlayoffMatchups = async (leagueId, { passedUserId = null } = {}) => {
+    const userId = await getUserId(passedUserId);
+    if (!userId) return [];
+    try {
+        return parseEspnPlayoffMatchups(await loadRawEspnSchedule(leagueId, userId));
+    } catch (err) {
+        console.error("ESPN Playoffs Adapter Error:", err);
+        return [];
     }
 };
 

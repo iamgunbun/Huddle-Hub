@@ -7,6 +7,7 @@
 // have reverse-engineered. Every reader below is defensive (Array.isArray guards,
 // optional chaining, numeric fallbacks) so an unexpected shape degrades to an
 // empty/null result instead of throwing.
+import { nflSeasonForDate } from './seasonRollover.js';
 
 // ESPN identifies NFL teams by a small numeric id, not an abbreviation. This
 // table is the same one used by every third-party ESPN Fantasy client.
@@ -148,13 +149,14 @@ export const findPriorEspnSeason = (previousSeasons, seasonId) => {
 
 /**
  * Whether a season's regular-season-plus-playoffs schedule has fully played
- * out -- any season before the real current year always has, and the live
+ * out -- any season before the current NFL season always has (by season, not
+ * calendar year: January's playoffs still belong to last year), and the live
  * one has once its last scoring period has come and gone. Records/Awards
  * read this the same way they already do for Yahoo's `status === 'complete'`,
  * to decide whether a season's final standing counts as a podium yet (crowning
  * a champion off October's standings would be wrong).
  */
-export const isEspnSeasonComplete = ({ seasonId, currentMatchupPeriod, matchupPeriodCount, currentYear = new Date().getFullYear() }) => {
+export const isEspnSeasonComplete = ({ seasonId, currentMatchupPeriod, matchupPeriodCount, currentYear = nflSeasonForDate() }) => {
     const year = parseInt(seasonId);
     if (Number.isFinite(year) && year < currentYear) return true;
 
@@ -701,6 +703,60 @@ export const parseEspnSchedule = (schedule) => {
     });
 
     return byWeek;
+};
+
+/**
+ * The postseason, one entry per playoff game, in the shape the records code
+ * already builds Yahoo's postseason from (groupPlayoffRounds in yahooHistory).
+ *
+ * ESPN tags every matchup with the bracket it belongs to: WINNERS_BRACKET is
+ * the championship, the *_CONSOLATION_LADDER tiers are everything else, and a
+ * regular-season game is NONE. parseEspnSchedule above drops that tag, which
+ * left ESPN with no way to tell a playoff game from week 3 -- so the records
+ * page fell through to Sleeper's bracket endpoint with an ESPN id and showed
+ * no postseason at all.
+ *
+ * The week is ESPN's matchup period. For a league whose playoff rounds each
+ * last one week that is the NFL week; a two-week round is one period, which
+ * is the right grouping for a round even though its label then reads the
+ * period number rather than the calendar week.
+ */
+export const parseEspnPlayoffMatchups = (schedule) => {
+    const rows = Array.isArray(schedule) ? schedule : [];
+    const games = [];
+
+    rows.forEach(m => {
+        const tier = String(m?.playoffTierType || '').toUpperCase();
+        if (!tier || tier === 'NONE') return;
+
+        const week = m?.matchupPeriodId;
+        if (!Number.isFinite(week)) return;
+
+        // A bracket bye has one side and no result to record.
+        const home = m?.home;
+        const away = m?.away;
+        if (!home || home.teamId === undefined || !away || away.teamId === undefined) return;
+
+        // ESPN says who won, or UNDECIDED for a game not yet finished. Older
+        // seasons sometimes omit it; then any points at all means it was played.
+        const winner = String(m?.winner || '').toUpperCase();
+        const played = winner
+            ? winner !== 'UNDECIDED'
+            : ((home.totalPoints || 0) > 0 || (away.totalPoints || 0) > 0);
+
+        games.push({
+            week,
+            isPlayoffs: true,
+            isConsolation: tier !== 'WINNERS_BRACKET',
+            played,
+            teams: [
+                { roster_id: home.teamId, points: home.totalPoints ?? 0 },
+                { roster_id: away.teamId, points: away.totalPoints ?? 0 },
+            ],
+        });
+    });
+
+    return games;
 };
 
 /**

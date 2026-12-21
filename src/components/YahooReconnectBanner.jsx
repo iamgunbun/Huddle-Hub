@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { supabase } from '../supabaseClient';
+import { startYahooConnect } from '../utils/authFetch';
 import { isYahooSessionExpired, subscribeYahooSession } from '../utils/yahooAuthState';
 import styles from './YahooReconnectBanner.module.css';
 
@@ -24,9 +24,7 @@ export default function YahooReconnectBanner() {
     const reconnect = async () => {
         setWorking(true);
         try {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session?.user) throw new Error('No signed-in user to reconnect.');
-            window.location.href = `/api/yahoo-auth?userId=${session.user.id}`;
+            await startYahooConnect();
         } catch (err) {
             console.error('Could not start Yahoo reconnect:', err);
             setWorking(false);

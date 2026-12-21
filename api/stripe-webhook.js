@@ -78,7 +78,10 @@ export default async function handler(req, res) {
                 try {
                     await fetch('https://huddleff.app/api/resend', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        // The shared server secret: 'pro-welcome' sends mail
+                        // to whatever address it's given, so only this
+                        // server may ask for it.
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.CRON_SECRET}` },
                         body: JSON.stringify({ action: 'pro-welcome', email: purchaserEmail }),
                     });
                 } catch (mailErr) {

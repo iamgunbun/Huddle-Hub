@@ -10,6 +10,7 @@ import {
     parseEspnTeamRoster,
     parseEspnLeagueRosters,
     parseEspnSchedule,
+    parseEspnPlayoffMatchups,
     parseEspnTransactions,
     parseEspnDraftDetail,
     findPriorEspnSeason,
@@ -389,6 +390,11 @@ check('non-numeric entries in the list are ignored', findPriorEspnSeason(['bad',
 
 // --- isEspnSeasonComplete ---
 check(
+    'by default, last season is not "past" during January\u2019s playoffs',
+    isEspnSeasonComplete({ seasonId: new Date().getMonth() <= 1 ? new Date().getFullYear() - 1 : new Date().getFullYear(), currentMatchupPeriod: 15, matchupPeriodCount: 17 }),
+    false
+);
+check(
     'a season before the real current year is always complete',
     isEspnSeasonComplete({ seasonId: 2023, currentMatchupPeriod: 1, matchupPeriodCount: 17, currentYear: 2026 }),
     true
@@ -595,5 +601,52 @@ check('and a full league still needs a real flag',
     isEspnLeagueManager([{ id: '{ME}' }, { id: '{THEM}' }], '{ME}'), false);
 check('a flagged member in a full league is still found',
     isEspnLeagueManager([{ id: '{ME}', isLeagueManager: true }, { id: '{THEM}' }], '{ME}'), true);
+
+
+// ---------------------------------------------------------------------------
+// The postseason. Without ESPN's bracket tag a playoff game is indistinguishable
+// from week 3, which is how ESPN leagues ended up with no playoff records.
+// ---------------------------------------------------------------------------
+{
+    const game = (week, tier, home, away, hp, ap, winner) => ({
+        matchupPeriodId: week,
+        playoffTierType: tier,
+        winner,
+        home: { teamId: home, totalPoints: hp },
+        ...(away === null ? {} : { away: { teamId: away, totalPoints: ap } }),
+    });
+    const schedule = [
+        game(3,  'NONE',                        1, 2, 110, 98,  'HOME'),
+        game(15, 'WINNERS_BRACKET',             1, 4, 121, 117, 'HOME'),
+        game(15, 'WINNERS_BRACKET',             2, 3, 99,  103, 'AWAY'),
+        game(15, 'LOSERS_CONSOLATION_LADDER',   5, 6, 80,  92,  'AWAY'),
+        game(16, 'WINNERS_BRACKET',             1, 3, 0,   0,   'UNDECIDED'),
+        game(16, 'WINNERS_CONSOLATION_LADDER',  4, 2, 101, 88,  'HOME'),
+        game(15, 'WINNERS_BRACKET',             7, null, 0, 0,  'UNDECIDED'),   // a bye
+    ];
+    const games = parseEspnPlayoffMatchups(schedule);
+
+    check('regular-season games are left out', games.some(g => g.week === 3), false);
+    check('a bracket bye is left out', games.some(g => g.teams.some(t => t.roster_id === 7)), false);
+    check('every bracket game is kept', games.length, 5);
+    check('the championship bracket is not consolation',
+        games.filter(g => !g.isConsolation).map(g => g.week), [15, 15, 16]);
+    check('both consolation ladders are consolation',
+        games.filter(g => g.isConsolation).map(g => g.week), [15, 16]);
+    check('an undecided game is not played', games.find(g => g.week === 16 && !g.isConsolation).played, false);
+    check('a decided game is played', games.find(g => g.week === 15 && !g.isConsolation).played, true);
+    check('every game is a playoff game', games.every(g => g.isPlayoffs), true);
+    check('teams and points come through',
+        games[0].teams, [{ roster_id: 1, points: 121 }, { roster_id: 4, points: 117 }]);
+
+    // Older seasons sometimes carry no winner at all.
+    check('with no winner, points mean it was played',
+        parseEspnPlayoffMatchups([game(15, 'WINNERS_BRACKET', 1, 2, 90, 80, undefined)])[0].played, true);
+    check('with no winner and no points, it was not played',
+        parseEspnPlayoffMatchups([game(15, 'WINNERS_BRACKET', 1, 2, 0, 0, undefined)])[0].played, false);
+    check('a missing schedule is no games', parseEspnPlayoffMatchups(undefined), []);
+    check('a schedule with no tags is no games',
+        parseEspnPlayoffMatchups([{ matchupPeriodId: 15, home: { teamId: 1 }, away: { teamId: 2 } }]), []);
+}
 
 console.log(`OK: ${checks} ESPN parser checks passed`);

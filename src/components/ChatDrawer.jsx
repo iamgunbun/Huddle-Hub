@@ -5,6 +5,7 @@ import { getLeagueTeamManagers } from '../utils/helper';
 import { subscribeToWebPush } from '../utils/pushNotifications';
 import EmojiPicker from 'emoji-picker-react';
 import styles from './ChatDrawer.module.css';
+import { postAsUser } from '../utils/authFetch';
 
 export default function ChatDrawer() {
     const { activeLeague } = useLeague();
@@ -183,59 +184,11 @@ export default function ChatDrawer() {
             return;
         }
 
-        // 2. Fetch OTHER user IDs in this league
-        const { data: leagueMembers, error: membersError } = await supabase
-            .from('user_leagues')
-            .select('*') // Selected all to prevent projection syntax issues
-            .eq('league_id', activeLeague.league_id) // Fixed to league_id
-            .neq('user_id', currentUser.id);
-
-        if (membersError) {
-            console.error("Step 2 Failed - Fetch Members Error:", membersError);
-            return;
-        }
-
-        if (!leagueMembers || leagueMembers.length === 0) {
-            console.log("No other users found in this league to notify.");
-            return;
-        }
-
-        const memberIds = leagueMembers.map(m => m.user_id);
-
-        // 3. Fetch their Push Subscriptions independently
-        const { data: pushUsers, error: pushError } = await supabase
-            .from('profiles')
-            .select('id, web_push_subscription')
-            .in('id', memberIds);
-
-        if (pushError) {
-            console.error("Step 3 Failed - Fetch Push Subscriptions Error:", pushError);
-            return;
-        }
-
-        // Safely filter out the nulls using Javascript instead of the database query
-        const subscriptions = pushUsers
-            .filter(u => u.web_push_subscription != null)
-            .map(u => typeof u.web_push_subscription === 'string' ? JSON.parse(u.web_push_subscription) : u.web_push_subscription);
-
-        // 4. Ping your Vercel API to dispatch the notifications
-        if (subscriptions.length > 0) {
-            console.log("Step 4 - Sending Push to Tokens:", subscriptions);
-            fetch('/api/send-push', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    subscriptions: subscriptions,
-                    payload: {
-                        title: `New message from ${authorName}`,
-                        body: payload.content || (payload.image_url ? 'Sent an image' : 'Sent a GIF'),
-                        url: `/?league=${activeLeague.league_id}` // Fixed to league_id
-                    }
-                })
-            }).catch(err => console.error("Step 4 Failed - Push API Trigger Error:", err));
-        } else {
-            console.log("Users were found, but none of them have Push Notifications enabled.");
-        }
+        // 2. Let the league's other members know. The server works out who
+        // they are and what the notification says from the message just
+        // saved; all it needs from here is which league.
+        postAsUser('/api/send-push', { leagueId: activeLeague.league_id })
+            .catch(err => console.error('Push notification request failed:', err));
     };
 
     const handleSendText = (e) => {
