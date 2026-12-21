@@ -1,0 +1,115 @@
+"""Train one model per NFL stat, score the predicted stat lines, and backtest.
+
+Train on 2019-2024. Test on 2025 (a full season the model never saw) and on
+2026 to date. Every feature comes from games before the one predicted.
+"""
+import gzip, json, sys
+import numpy as np, pandas as pd, lightgbm as lgb
+from features import TARGETS, feature_columns
+
+SCORING = {
+    'ppr':  dict(pass_yd=0.04, pass_td=4, pass_int=-1, rush_yd=0.1, rush_td=6, rec=1.0, rec_yd=0.1, rec_td=6, fum_lost=-2),
+    'half': dict(pass_yd=0.04, pass_td=4, pass_int=-1, rush_yd=0.1, rush_td=6, rec=0.5, rec_yd=0.1, rec_td=6, fum_lost=-2),
+    'std':  dict(pass_yd=0.04, pass_td=4, pass_int=-1, rush_yd=0.1, rush_td=6, rec=0.0, rec_yd=0.1, rec_td=6, fum_lost=-2),
+}
+def score(frame, fmt):
+    return sum(frame.get(k, 0) * v for k, v in SCORING[fmt].items())
+
+df = pd.read_pickle('features.pkl')
+df = df[df['s'] >= 2019]
+ALL_FEATS = feature_columns(df)
+VARIANT = sys.argv[1] if len(sys.argv) > 1 else 'full'
+FEATS = [c for c in ALL_FEATS
+         if (VARIANT in ('full', 'vacated') or not c.startswith('vac__'))
+         and (VARIANT in ('full', 'sleeper') or not c.startswith('sp__'))]
+print('variant', VARIANT, len(FEATS), 'features', file=sys.stderr)
+train = df[df['s'] <= 2024]
+test = df[df['s'] >= 2025].copy()
+
+PARAMS = dict(objective='poisson', learning_rate=0.05, num_leaves=15, min_data_in_leaf=80,
+              feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1)
+models = {}
+for tgt in TARGETS:
+    y = train[tgt].clip(lower=0)  # fum_lost etc. are counts; nothing negative to learn
+    dtr = lgb.Dataset(train[FEATS], y)
+    models[tgt] = lgb.train(PARAMS, dtr, num_boost_round=300)
+    test[f'pred_{tgt}'] = models[tgt].predict(test[FEATS])
+    print(f'trained {tgt}', file=sys.stderr)
+
+pred_line = {t: test[f'pred_{t}'] for t in TARGETS}
+for fmt in SCORING:
+    test[f'model_{fmt}'] = score(pred_line, fmt)
+    test[f'actual_{fmt}'] = score({t: test[t] for t in TARGETS}, fmt)
+
+# Baseline 1: this season's average so far, falling back to last season's.
+test['base_avg'] = test['pts_ppr__sd'].fillna(test['pts_ppr__prev'])
+
+# Baseline 2: Sleeper's own projections for that week.
+proj = []
+with gzip.open('raw/projections.jsonl.gz', 'rt') as fh:
+    for line in fh:
+        r = json.loads(line)
+        st = r['st']
+        proj.append({'id': r['id'], 's': r['s'], 'w': r['w'], 'sleeper_ppr': st.get('pts_ppr'),
+                     **{f'sp_{k}': st.get(k, 0) or 0 for k in SCORING['ppr']}})
+proj = pd.DataFrame(proj)
+test = test.merge(proj, on=['id', 's', 'w'], how='left')
+test['sleeper_ppr_rescored'] = score({k: test[f'sp_{k}'] for k in SCORING['ppr']}, 'ppr')
+
+# Compare on the same games: player played, Sleeper projected them, and they were
+# someone a manager would think about (projected >= 3 points by Sleeper).
+ev = test[test['sleeper_ppr'].notna() & (test['sleeper_ppr'] >= 3) & test['base_avg'].notna()].copy()
+
+def mae(a, b): return float(np.mean(np.abs(a - b)))
+def rank_corr(frame, col):
+    # Start/sit is about order: within each week and position, how well does the
+    # projection order players by what they actually scored?
+    vals = []
+    for _, g in frame.groupby(['s', 'w', 'pos']):
+        if len(g) >= 8:
+            vals.append(g[col].rank().corr(g['actual_ppr'].rank()))
+    return float(np.nanmean(vals))
+
+out = []
+for season in sorted(ev['s'].unique()):
+    for pos in ['ALL', 'QB', 'RB', 'WR', 'TE']:
+        g = ev[ev['s'] == season] if pos == 'ALL' else ev[(ev['s'] == season) & (ev['pos'] == pos)]
+        out.append(dict(season=int(season), pos=pos, n=len(g),
+                        mae_model=mae(g['model_ppr'], g['actual_ppr']),
+                        mae_sleeper=mae(g['sleeper_ppr_rescored'], g['actual_ppr']),
+                        mae_avg=mae(g['base_avg'], g['actual_ppr']),
+                        rank_model=rank_corr(g, 'model_ppr'),
+                        rank_sleeper=rank_corr(g, 'sleeper_ppr_rescored'),
+                        rank_avg=rank_corr(g, 'base_avg')))
+res = pd.DataFrame(out)
+pd.set_option('display.width', 200)
+print(res.round(3).to_string(index=False))
+
+# Per-stat accuracy on 2025: does it understand the NFL numbers too?
+stat_rows = []
+for tgt in TARGETS:
+    g = ev[ev['s'] == 2025]
+    stat_rows.append(dict(stat=tgt, mean_actual=g[tgt].mean(), mae_model=mae(g[f'pred_{tgt}'], g[tgt]),
+                          mae_avg=mae(g[f'{tgt}__sd'].fillna(g[f'{tgt}__prev']).fillna(0), g[tgt])))
+print(pd.DataFrame(stat_rows).round(3).to_string(index=False))
+
+for t, m in models.items():
+    m.save_model(f'models/{t}.txt')
+imp = pd.Series(models['rec_yd'].feature_importance('gain'), index=FEATS).sort_values(ascending=False)
+print('top rec_yd features:', ', '.join(imp.head(10).index))
+res.to_csv('backtest.csv', index=False)
+rng = np.random.default_rng(7)
+for season in (2025, 2026):
+    g = ev[ev['s'] == season]
+    d = (np.abs(g['model_ppr'] - g['actual_ppr']) - np.abs(g['sleeper_ppr_rescored'] - g['actual_ppr'])).to_numpy()
+    weeks = g['w'].to_numpy(); uw = np.unique(weeks)
+    boots = []
+    for _ in range(2000):  # resample whole weeks: games in one week move together
+        pick = rng.choice(uw, len(uw))
+        boots.append(np.concatenate([d[weeks == k] for k in pick]).mean())
+    lo, hi = np.percentile(boots, [2.5, 97.5])
+    print(f'{season}: model minus Sleeper avg miss = {d.mean():+.3f} (95% range {lo:+.3f} to {hi:+.3f}); model closer on {np.mean(d < 0):.0%} of games')
+blend = 0.5 * ev['model_ppr'] + 0.5 * ev['sleeper_ppr_rescored']
+for season in (2025, 2026):
+    m = ev['s'] == season
+    print(season, '50/50 blend avg miss', round(mae(blend[m], ev.loc[m, 'actual_ppr']), 3))
