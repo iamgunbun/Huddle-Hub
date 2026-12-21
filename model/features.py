@@ -14,8 +14,8 @@ import pandas as pd
 TARGETS = ['pass_att', 'pass_cmp', 'pass_yd', 'pass_td', 'pass_int',
            'rush_att', 'rush_yd', 'rush_td',
            'rec_tgt', 'rec', 'rec_yd', 'rec_td', 'fum_lost',
-           'rush_fd', 'rec_fd']
-USAGE = ['off_snp', 'tm_off_snp', 'rec_air_yd', 'rec_rz_tgt', 'rush_rz_att', 'pass_rz_att']
+           'rush_fd', 'rec_fd', 'pass_fd']
+USAGE = ['off_snp', 'tm_off_snp', 'rec_air_yd', 'rec_rz_tgt', 'rush_rz_att', 'pass_rz_att', 'pass_air_yd', 'pass_sack']
 
 def load(kind):
     rows = []
@@ -113,7 +113,10 @@ def build():
 
     # ---- the player's own history, strictly before this game ----
     df = df.sort_values(['id', 't']).reset_index(drop=True)
-    roll_cols = TARGETS + ['snap_sh', 'tgt_sh', 'air_sh', 'car_sh', 'rec_air_yd', 'rec_rz_tgt', 'rush_rz_att', 'pts_ppr']
+    df['pass_ypa'] = df['pass_yd'] / df['pass_att'].replace(0, np.nan)
+    df['pass_att_sh'] = df['pass_att'] / df['tm_pass_att'].replace(0, np.nan)
+    roll_cols = TARGETS + ['snap_sh', 'tgt_sh', 'air_sh', 'car_sh', 'rec_air_yd', 'rec_rz_tgt', 'rush_rz_att', 'pts_ppr',
+                           'pass_air_yd', 'pass_sack', 'pass_rz_att', 'pass_ypa', 'pass_att_sh']
     gp = df.groupby(['id', 's'])
     feats = {}
     for c in roll_cols:
@@ -130,6 +133,17 @@ def build():
         tm_sorted[f'{c}__sd'] = tg[c].transform(lambda x: x.shift(1).expanding().mean())
     df = df.merge(tm_sorted[['s', 'w', 'team', 'tm_plays__sd', 'tm_pass_rate__sd', 'tm_tds__sd', 'tm_pts_ppr__sd']],
                   on=['s', 'w', 'team'], how='left')
+    # The other side of the game: a strong, fast opposing offense means a
+    # shootout and more passing; a weak one means a lead and more running.
+    opp_ctx = tm_sorted[['s', 'w', 'team', 'tm_plays__sd', 'tm_pass_rate__sd', 'tm_tds__sd', 'tm_pts_ppr__sd']].rename(
+        columns={'team': 'opp', 'tm_plays__sd': 'opp__plays', 'tm_pass_rate__sd': 'opp__pass_rate',
+                 'tm_tds__sd': 'opp__tds', 'tm_pts_ppr__sd': 'opp__pts_ppr'})
+    df = df.merge(opp_ctx, on=['s', 'w', 'opp'], how='left')
+    df['game__pts_ppr'] = df['tm_pts_ppr__sd'] + df['opp__pts_ppr']
+    # What this defense gives up overall, all positions together.
+    tot_allow = allowed.groupby(['s', 'w', 'opp'])['allow_ppr'].sum().reset_index().sort_values(['opp', 's', 'w'])
+    tot_allow['def__allow_all'] = tot_allow.groupby(['opp', 's'])['allow_ppr'].transform(lambda x: x.shift(1).expanding().mean())
+    df = df.merge(tot_allow[['s', 'w', 'opp', 'def__allow_all']], on=['s', 'w', 'opp'], how='left')
 
     # Last season, per game (carries a player into weeks 1-3).
     prev = df.groupby(['id', 's'])[TARGETS + ['snap_sh', 'tgt_sh', 'car_sh', 'pts_ppr']].mean().reset_index()

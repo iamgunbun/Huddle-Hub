@@ -18,7 +18,7 @@ def score(frame, fmt):
 df = pd.read_pickle('features.pkl')
 df = df[df['s'] >= 2019]
 ALL_FEATS = feature_columns(df)
-VARIANT = sys.argv[1] if len(sys.argv) > 1 else 'full'
+VARIANT = next((a for a in sys.argv[1:] if not a.startswith('--')), 'full')
 FEATS = [c for c in ALL_FEATS
          if (VARIANT in ('full', 'vacated') or not c.startswith('vac__'))
          and (VARIANT in ('full', 'sleeper') or not c.startswith('sp__'))]
@@ -28,12 +28,35 @@ test = df[df['s'] >= 2025].copy()
 
 PARAMS = dict(objective='poisson', learning_rate=0.05, num_leaves=15, min_data_in_leaf=80,
               feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1)
+SPLIT = '--split' in sys.argv
 models = {}
 for tgt in TARGETS:
-    y = train[tgt].clip(lower=0)  # fum_lost etc. are counts; nothing negative to learn
-    dtr = lgb.Dataset(train[FEATS], y)
-    models[tgt] = lgb.train(PARAMS, dtr, num_boost_round=300)
-    test[f'pred_{tgt}'] = models[tgt].predict(test[FEATS])
+    if SPLIT:
+        # One model per position: a QB's passing and a receiver's targets are
+        # different games, and QBs are only ~13% of rows in a shared model.
+        test[f'pred_{tgt}'] = 0.0
+        for pos in ['QB', 'RB', 'WR', 'TE']:
+            tr = train[train['pos'] == pos]
+            m = lgb.train({**PARAMS, 'min_data_in_leaf': 40}, lgb.Dataset(tr[FEATS], tr[tgt].clip(lower=0)), num_boost_round=300)
+            models[(tgt, pos)] = m
+            mask = test['pos'] == pos
+            test.loc[mask, f'pred_{tgt}'] = m.predict(test.loc[mask, FEATS])
+    elif '--residual' in sys.argv:
+        # Start from Sleeper's projected stat and learn only the correction.
+        # Weeks without a Sleeper projection fall back to the full model.
+        base_tr = train[f'sp__{tgt}']
+        has = base_tr.notna()
+        RES = dict(objective='huber', alpha=max(1.0, float(train[tgt].std())), learning_rate=0.03, num_leaves=15,
+                   min_data_in_leaf=150, feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=5.0, verbose=-1)
+        m_res = lgb.train(RES, lgb.Dataset(train.loc[has, FEATS], (train.loc[has, tgt] - base_tr[has])), num_boost_round=200)
+        m_full = lgb.train(PARAMS, lgb.Dataset(train[FEATS], train[tgt].clip(lower=0)), num_boost_round=300)
+        models[(tgt, 'res')] = m_res; models[(tgt, 'full')] = m_full
+        base_te = test[f'sp__{tgt}']
+        test[f'pred_{tgt}'] = np.where(base_te.notna(), (base_te.fillna(0) + m_res.predict(test[FEATS])).clip(lower=0), m_full.predict(test[FEATS]))
+    else:
+        y = train[tgt].clip(lower=0)  # fum_lost etc. are counts; nothing negative to learn
+        models[tgt] = lgb.train(PARAMS, lgb.Dataset(train[FEATS], y), num_boost_round=300)
+        test[f'pred_{tgt}'] = models[tgt].predict(test[FEATS])
     print(f'trained {tgt}', file=sys.stderr)
 
 pred_line = {t: test[f'pred_{t}'] for t in TARGETS}
@@ -93,10 +116,8 @@ for tgt in TARGETS:
                           mae_avg=mae(g[f'{tgt}__sd'].fillna(g[f'{tgt}__prev']).fillna(0), g[tgt])))
 print(pd.DataFrame(stat_rows).round(3).to_string(index=False))
 
-for t, m in models.items():
-    m.save_model(f'models/{t}.txt')
-imp = pd.Series(models['rec_yd'].feature_importance('gain'), index=FEATS).sort_values(ascending=False)
-print('top rec_yd features:', ', '.join(imp.head(10).index))
+for k, m in models.items():
+    m.save_model(f"models/{'_'.join(k) if isinstance(k, tuple) else k}.txt")
 res.to_csv('backtest.csv', index=False)
 rng = np.random.default_rng(7)
 for season in (2025, 2026):
